@@ -1,0 +1,8 @@
+<resources>
+    <string name="web_stats">\nСервер · ответов HTTPS %1$d из %2$d</string>
+    <string name="item_progress">%1$s · %2$s из %3$s</string>
+    <string name="file_info">%1$s · %2$s</string>
+    <string name="lane_progress">%1$s получено · %2$s</string>
+    <string name="transfer_stats">Найдено пиров · %1$d\nЗапрошено · %2$s\nВозвращено блоков · %3$d\nОшибок SHA-1 · %4$d\nДанные по обеим сетям · %5$d с\nПик · %6$s/с\n\nПодключения к пирам\nWi-Fi · %7$d из %8$d · тайм-аутов %9$d\nМоб. · %10$d из %11$d · тайм-аутов %12$d</string>
+    <string name="rate">%1$s/с</string>
+</resources>

@@ -1,0 +1,36 @@
+[Unit]
+Description=DUO bounded range reader
+Requires=duo-range.socket
+After=network.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -Bs /opt/duo-range/server.py
+DynamicUser=yes
+EnvironmentFile=-/etc/duo-range/networks.env
+LoadCredential=phone.der:/etc/duo-range/phone.der
+CacheDirectory=duo-range
+CacheDirectoryMode=0700
+LimitCORE=0
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+MemoryMax=112M
+CPUQuota=70%
+TasksMax=16
+LimitNOFILE=128
+UMask=0077
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10

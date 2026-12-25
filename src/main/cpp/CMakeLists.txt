@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(swarm LANGUAGES CXX)
+add_library(swarm SHARED swarm.cpp jni.cpp)
+target_compile_features(swarm PRIVATE cxx_std_20)
+target_compile_options(swarm PRIVATE -O3 -Wall -Wextra -Werror)
+target_link_libraries(swarm android)

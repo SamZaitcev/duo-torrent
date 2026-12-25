@@ -1,0 +1,9 @@
+handle /duo/v1/* {
+    reverse_proxy unix//run/duo-range.sock {
+        transport http {
+            versions 1.1
+            keepalive off
+            response_header_timeout 25s
+        }
+    }
+}

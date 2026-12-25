@@ -1,0 +1,12 @@
+[Unit]
+Description=DUO file ranges for local HTTPS frontend
+
+[Socket]
+ListenStream=/run/duo-range.sock
+SocketUser=caddy
+SocketMode=0600
+RemoveOnStop=yes
+Backlog=16
+
+[Install]
+WantedBy=sockets.target

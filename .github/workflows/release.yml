@@ -127,6 +127,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Never re-target a tag. A retry may run a newer workflow than the tagged code.
+          if tagged=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha 2>/dev/null); then
+            test "$tagged" = "$COMMIT"
+            target=(--verify-tag)
+          else
+            test "$GITHUB_REF" = refs/heads/main
+            test "$GITHUB_SHA" = "$COMMIT"
+            test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$COMMIT"
+            target=(--target "$COMMIT")
+          fi
           if gh release view "$TAG" --json assets --jq '.assets[].name' > assets.txt; then
             if grep -Fxq "$APK" assets.txt; then
               mkdir existing
@@ -145,7 +155,7 @@ jobs:
               gh release upload "$TAG" "$APK.sha256"
             fi
           else
-            gh release create "$TAG" "$APK" "$APK.sha256" --target "$COMMIT" \
+            gh release create "$TAG" "$APK" "$APK.sha256" "${target[@]}" \
               --title "DUO Torrent $VERSION" --generate-notes
           fi
           gh release view "$TAG" --json url --jq '.url' >> "$GITHUB_STEP_SUMMARY"

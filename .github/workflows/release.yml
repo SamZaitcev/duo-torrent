@@ -1,0 +1,143 @@
+name: Android release
+
+on:
+  push:
+    branches: [main]
+    paths: [build.gradle]
+    tags: ['v*.*.*']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      tag: ${{ steps.version.outputs.tag }}
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate version, tag and main ancestry
+        id: version
+        run: |
+          python3 -B scripts/test_release_version.py
+          python3 -B scripts/release_version.py
+      - name: Test and build unsigned universal APK
+        if: steps.version.outputs.publish == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash tests/check-native.sh
+          ./gradlew --no-daemon --console=plain testDebugUnitTest lintRelease assembleRelease
+          bash tests/check-ranges.sh
+          cp build/outputs/apk/release/DuoTorrent-release-unsigned.apk unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.version.outputs.publish == 'true'
+        with:
+          name: unsigned-apk
+          path: unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+      VERSION: ${{ needs.build.outputs.name }}
+      CODE: ${{ needs.build.outputs.code }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+      APK: DUO-Torrent-${{ needs.build.outputs.name }}.apk
+    steps:
+      # No source checkout or Gradle processes on the runner holding the signing key.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+          digest-mismatch: error
+      - name: Check release manifest, ABIs and alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager "build-tools;36.0.0"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/aapt" dump badging unsigned.apk > badging.txt
+          grep -F "package: name='cc.duo.torrent' versionCode='$CODE' versionName='$VERSION'" badging.txt
+          if grep -q '^application-debuggable' badging.txt; then exit 1; fi
+          grep -F "native-code: 'arm64-v8a' 'x86_64'" badging.txt
+          "$tools/zipalign" -c -P 16 4 unsigned.apk
+      - name: Sign, verify the release certificate and generate checksums
+        shell: bash
+        env:
+          DUO_KEYSTORE_BASE64: ${{ secrets.DUO_KEYSTORE_BASE64 }}
+          DUO_KEYSTORE_PASSWORD: ${{ secrets.DUO_KEYSTORE_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.DUO_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$DUO_KEYSTORE_BASE64"
+          test -n "$DUO_KEYSTORE_PASSWORD"
+          [[ "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]]
+          key=$(mktemp "$RUNNER_TEMP/duo.XXXXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf %s "$DUO_KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset DUO_KEYSTORE_BASE64
+          apksigner sign --ks "$key" --ks-type PKCS12 --ks-key-alias duo-release \
+            --ks-pass env:DUO_KEYSTORE_PASSWORD \
+            --v4-signing-enabled false --out "$APK" unsigned.apk
+          unset DUO_KEYSTORE_PASSWORD
+          apksigner verify --verbose --print-certs "$APK" > certificate.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" certificate.txt
+          grep -Fx 'Number of signers: 1' certificate.txt
+          sha256sum "$APK" | tee "$APK.sha256"
+      - name: Publish APK and SHA-256 without replacing existing assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json assets --jq '.assets[].name' > assets.txt; then
+            if grep -Fxq "$APK" assets.txt; then
+              mkdir existing
+              gh release download "$TAG" -p "$APK" -D existing
+              apksigner verify --print-certs "existing/$APK" > existing.txt
+              grep -Fx "$(grep '^Signer #1 certificate SHA-256 digest:' certificate.txt)" existing.txt
+              (cd existing && sha256sum "$APK") > "$APK.sha256"
+            else
+              if grep -Fxq "$APK.sha256" assets.txt; then exit 1; fi
+              gh release upload "$TAG" "$APK"
+            fi
+            if grep -Fxq "$APK.sha256" assets.txt; then
+              gh release download "$TAG" -p "$APK.sha256" -D existing
+              cmp "$APK.sha256" "existing/$APK.sha256"
+            else
+              gh release upload "$TAG" "$APK.sha256"
+            fi
+          else
+            gh release create "$TAG" "$APK" "$APK.sha256" --target "$COMMIT" \
+              --title "DUO Torrent $VERSION" --generate-notes
+          fi
+          gh release view "$TAG" --json url --jq '.url' >> "$GITHUB_STEP_SUMMARY"

@@ -34,7 +34,13 @@ def plan(ref: str, event: str) -> dict[str, str]:
         if ref == "refs/heads/main" and event == "push":
             # A build-script-only change does not constitute a new version.
             return {"publish": "false"}
-        raise ValueError(f"{tag} already refers to another commit")
+        if ref != "refs/heads/main" or event != "workflow_dispatch":
+            raise ValueError(f"{tag} already refers to another commit")
+        # A manual repair uses the latest workflow but always builds the original tag.
+        head = git("rev-parse", f"refs/tags/{tag}^{{commit}}")
+        git("merge-base", "--is-ancestor", head, "origin/main")
+        if metadata(git("show", f"{head}:build.gradle")) != (tag, code):
+            raise ValueError("Tagged Android version does not match main")
     older = [t for t in tags if t != tag and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", t)]
     if older:
         last = max(older, key=version)

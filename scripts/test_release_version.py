@@ -13,7 +13,7 @@ class ReleaseTest(unittest.TestCase):
     def check_plan(self, tag="v0.4.1", code=9, ref="refs/heads/main", event="push", older=True):
         def fake_git(command, *args):
             if command == "rev-parse":
-                return "new"
+                return "new" if args == ("HEAD",) else "old"
             if command == "merge-base":
                 return ""
             if command == "tag":
@@ -36,8 +36,10 @@ class ReleaseTest(unittest.TestCase):
 
     def test_do_not_republish(self):
         self.assertEqual(self.check_plan("v0.4.0", 8), {"publish": "false"})
+        retry = self.check_plan("v0.4.0", 8, event="workflow_dispatch")
+        self.assertEqual(retry["commit"], "old")
         with self.assertRaises(ValueError):
-            self.check_plan("v0.4.0", 8, event="workflow_dispatch")
+            self.check_plan("v0.4.0", 9, event="workflow_dispatch")
 
     def test_mismatch_and_regression(self):
         for kwargs in ({"ref": "refs/tags/v0.5.0"}, {"ref": "refs/heads/dev"},
